@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NI PXI DMM — gRPC</title>
+  <style>
+    :root {
+      --bg: #252526;
+      --panel: #2d2d30;
+      --fg: #ccc;
+      --muted: #858585;
+      --accent: #0e639c;
+      --input: #3c3c3c;
+      --err: #f14c4c;
+      --ok: #89d185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      margin: 0;
+      padding: 12px;
+      line-height: 1.4;
+      max-width: 720px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    h1 { font-size: 1.15rem; font-weight: 600; margin: 0 0 12px; }
+    fieldset {
+      border: 1px solid var(--panel);
+      border-radius: 6px;
+      margin: 0 0 12px;
+      padding: 10px 12px;
+      background: var(--panel);
+    }
+    legend { padding: 0 6px; color: var(--fg); }
+    label { display: block; margin: 6px 0 2px; font-size: 0.85rem; color: var(--muted); }
+    input, select, textarea, button {
+      font: inherit;
+      color: var(--fg);
+      background: var(--input);
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 6px 8px;
+      width: 100%;
+      max-width: 100%;
+    }
+    textarea { min-height: 52px; resize: vertical; }
+    button {
+      width: auto;
+      cursor: pointer;
+      background: var(--accent);
+      border-color: #1177bb;
+      margin: 4px 8px 4px 0;
+      padding: 8px 14px;
+    }
+    button.secondary { background: var(--input); border-color: #666; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+    .inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .inline label { margin: 0; width: auto; }
+    .inline input[type="checkbox"] { width: auto; }
+    #log {
+      background: #1e1e1e;
+      color: #d4d4d4;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.8rem;
+      padding: 10px;
+      border-radius: 4px;
+      min-height: 140px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .status { font-size: 0.85rem; margin-bottom: 8px; color: var(--muted); }
+    .status.ok { color: var(--ok); }
+    .status.bad { color: var(--err); }
+  </style>
+</head>
+<body>
+  <h1>NI PXI DMM (gRPC)</h1>
+  <p class="status" id="banner">Load options from server…</p>
+
+  <fieldset>
+    <legend>Connection</legend>
+    <label>gRPC target (host:port)</label>
+    <input id="grpc_target" />
+    <label>Resource name</label>
+    <input id="resource_name" value="PXI1Slot2" />
+    <label>Session name (optional)</label>
+    <input id="session_name" value="web_dmm_session" />
+    <label>Init behavior</label>
+    <select id="init_behavior"></select>
+    <label>Option string</label>
+    <textarea id="option_string" placeholder="Simulate=1, …"></textarea>
+    <div>
+      <button type="button" id="btn_connect">Connect</button>
+      <button type="button" id="btn_disconnect" class="secondary">Disconnect</button>
+      <button type="button" id="btn_identity" class="secondary">Read identity</button>
+    </div>
+    <div id="identity_line" class="status"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Measurement</legend>
+    <label>Function</label>
+    <select id="function"></select>
+    <div class="inline">
+      <input type="checkbox" id="auto_range" />
+      <label for="auto_range">Auto range</label>
+    </div>
+    <label>Range</label>
+    <input id="range" type="number" step="any" value="10" />
+    <label>Resolution (digits)</label>
+    <input id="resolution_digits" type="number" step="any" value="6.5" />
+  </fieldset>
+
+  <fieldset>
+    <legend>Timing & conditioning</legend>
+    <div class="row">
+      <div>
+        <label>Power line (Hz)</label>
+        <select id="powerline"><option>60</option><option>50</option></select>
+      </div>
+      <div>
+        <label>Aperture time</label>
+        <input id="aperture_time" type="number" step="any" value="1" />
+      </div>
+    </div>
+    <label>Aperture units</label>
+    <select id="aperture_units"></select>
+    <label>DC noise rejection</label>
+    <select id="dc_noise"></select>
+    <label>Auto zero</label>
+    <select id="auto_zero"></select>
+    <div class="row">
+      <div>
+        <label># averages (optional)</label>
+        <input id="num_avg" placeholder="blank = skip" />
+      </div>
+      <div>
+        <label>Input R (Ω, optional)</label>
+        <input id="input_r" type="number" step="any" placeholder="blank = skip" />
+      </div>
+    </div>
+    <button type="button" id="btn_conditioning" class="secondary">Apply conditioning</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Acquire</legend>
+    <button type="button" id="btn_single">Single read</button>
+    <div class="row" style="margin-top:8px">
+      <div>
+        <label>Multipoint samples</label>
+        <input id="m_samples" type="number" value="10" min="1" />
+      </div>
+      <div>
+        <label>Trigger count</label>
+        <input id="m_triggers" type="number" value="1" min="1" />
+      </div>
+    </div>
+    <label>Sample trigger</label>
+    <select id="sample_trigger"></select>
+    <label>Sample interval (s, blank = auto)</label>
+    <input id="sample_interval" type="text" placeholder="" />
+    <button type="button" id="btn_multipoint">Read multipoint</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Log</legend>
+    <div id="log"></div>
+  </fieldset>
+
+  <script>
+    const logEl = document.getElementById("log");
+    const banner = document.getElementById("banner");
+
+    function log(msg) {
+      logEl.textContent += msg + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function fillSelect(sel, names) {
+      sel.innerHTML = "";
+      for (const n of names) {
+        const o = document.createElement("option");
+        o.value = n;
+        o.textContent = n;
+        sel.appendChild(o);
+      }
+    }
+
+    async function api(path, opts = {}) {
+      const r = await fetch(path, {
+        headers: { "Content-Type": "application/json", ...opts.headers },
+        ...opts,
+      });
+      const text = await r.text();
+      let data;
+      try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
+      if (!r.ok) {
+        const d = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
+        throw new Error(d || r.statusText);
+      }
+      return data;
+    }
+
+    document.getElementById("auto_range").addEventListener("change", (e) => {
+      document.getElementById("range").disabled = e.target.checked;
+    });
+
+    (async function init() {
+      try {
+        const m = await api("/api/meta");
+        document.getElementById("grpc_target").value = m.default_grpc_target || "localhost:31763";
+        fillSelect(document.getElementById("function"), m.functions);
+        fillSelect(document.getElementById("init_behavior"), m.session_initialization);
+        fillSelect(document.getElementById("aperture_units"), m.aperture_time_units);
+        fillSelect(document.getElementById("dc_noise"), m.dc_noise_rejection);
+        fillSelect(document.getElementById("auto_zero"), m.auto_zero);
+        fillSelect(document.getElementById("sample_trigger"), m.sample_trigger);
+        const fn = document.getElementById("function");
+        if (m.functions.includes("DC_VOLTS")) fn.value = "DC_VOLTS";
+        banner.textContent = "Ready — use your PC’s IP and this port from your phone (same Wi‑Fi / VPN).";
+        banner.className = "status ok";
+      } catch (e) {
+        banner.textContent = "Failed to load /api/meta: " + e.message;
+        banner.className = "status bad";
+      }
+    })();
+
+    async function connectBody() {
+      return {
+        grpc_target: document.getElementById("grpc_target").value.trim(),
+        resource_name: document.getElementById("resource_name").value.trim(),
+        session_name: document.getElementById("session_name").value.trim(),
+        option_string: document.getElementById("option_string").value.trim(),
+        initialization_behavior: document.getElementById("init_behavior").value,
+      };
+    }
+
+    function measureBody() {
+      return {
+        function: document.getElementById("function").value,
+        auto_range: document.getElementById("auto_range").checked,
+        range: parseFloat(document.getElementById("range").value),
+        resolution_digits: parseFloat(document.getElementById("resolution_digits").value),
+      };
+    }
+
+    document.getElementById("btn_connect").onclick = async () => {
+      try {
+        const d = await api("/api/connect", { method: "POST", body: JSON.stringify(await connectBody()) });
+        log(d.message || "Connected");
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+    document.getElementById("btn_disconnect").onclick = async () => {
+      try {
+        const d = await api("/api/disconnect", { method: "POST" });
+        log(d.message || "Disconnected");
+        document.getElementById("identity_line").textContent = "";
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+    document.getElementById("btn_identity").onclick = async () => {
+      try {
+        const d = await api("/api/identity");
+        document.getElementById("identity_line").textContent =
+          `${d.manufacturer || ""} ${d.model || ""} SN ${d.serial || ""} — ${d.resource || ""}`;
+        log(JSON.stringify(d));
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+    document.getElementById("btn_conditioning").onclick = async () => {
+      const na = document.getElementById("num_avg").value.trim();
+      const ir = document.getElementById("input_r").value.trim();
+      let number_of_averages = null;
+      if (na !== "") {
+        const x = parseInt(na, 10);
+        if (!Number.isNaN(x)) number_of_averages = x;
+      }
+      const irv = ir === "" ? null : parseFloat(ir);
+      const body = {
+        powerline_hz: parseFloat(document.getElementById("powerline").value),
+        aperture_time: parseFloat(document.getElementById("aperture_time").value),
+        aperture_units: document.getElementById("aperture_units").value,
+        dc_noise_rejection: document.getElementById("dc_noise").value,
+        auto_zero: document.getElementById("auto_zero").value,
+        number_of_averages: number_of_averages,
+        input_resistance_ohm: ir === "" || Number.isNaN(irv) ? null : irv,
+      };
+      try {
+        const d = await api("/api/conditioning", { method: "POST", body: JSON.stringify(body) });
+        log(d.message || "OK");
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+    document.getElementById("btn_single").onclick = async () => {
+      try {
+        const d = await api("/api/measure/single", { method: "POST", body: JSON.stringify(measureBody()) });
+        log("Reading: " + d.value);
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+    document.getElementById("btn_multipoint").onclick = async () => {
+      const iv = document.getElementById("sample_interval").value.trim();
+      const body = {
+        ...measureBody(),
+        sample_count: parseInt(document.getElementById("m_samples").value, 10),
+        trigger_count: parseInt(document.getElementById("m_triggers").value, 10),
+        sample_trigger: document.getElementById("sample_trigger").value,
+        sample_interval_sec: iv === "" ? null : parseFloat(iv),
+      };
+      try {
+        const d = await api("/api/measure/multipoint", { method: "POST", body: JSON.stringify(body) });
+        const v = d.values || [];
+        const preview = v.slice(0, 16).map((x) => String(x)).join(", ");
+        const extra = v.length > 16 ? " … (+" + (v.length - 16) + ")" : "";
+        log("Multipoint: " + preview + extra);
+      } catch (e) { log("ERROR: " + e.message); }
+    };
+  </script>
+</body>
+</html>
